@@ -98,3 +98,29 @@ joblib.dump({
     "test_mae": round(results["Gradient boosting"], 3),
 }, "models/delay_model.joblib")
 print("Saved models/delay_model.joblib")
+
+# 10. Typical trip between each pair of stations, so the API can fill in stops/minutes itself
+seg = (data.groupby(["now_stop", "target_stop"])
+           .agg(stops_ahead=("stops_ahead", lambda s: int(s.mode().iloc[0])),
+                minutes_ahead=("minutes_ahead", "median"),
+                trips=("stops_ahead", "size"))
+           .reset_index())
+seg = seg[seg["trips"] >= 20]   # ignore rare pairs (e.g. one-off reroutes)
+bundle = joblib.load("models/delay_model.joblib")
+bundle["segments"] = {(int(r.now_stop), int(r.target_stop)): (int(r.stops_ahead), float(r.minutes_ahead))
+                      for r in seg.itertuples()}
+joblib.dump(bundle, "models/delay_model.joblib")
+print(f"Saved {len(bundle['segments'])} station pairs for the API")
+
+# 10. Typical trip between each pair of stations, so the API can fill in stops/minutes itself
+seg = (data.groupby(["now_stop", "target_stop"])
+           .agg(stops_ahead=("stops_ahead", lambda s: int(s.mode().iloc[0])),
+                minutes_ahead=("minutes_ahead", "median"),
+                trips=("stops_ahead", "size"))
+           .reset_index())
+seg = seg[seg["trips"] >= 20]   # ignore rare pairs (e.g. one-off reroutes)
+bundle = joblib.load("models/delay_model.joblib")
+bundle["segments"] = {(int(r.now_stop), int(r.target_stop)): (int(r.stops_ahead), float(r.minutes_ahead))
+                      for r in seg.itertuples()}
+joblib.dump(bundle, "models/delay_model.joblib")
+print(f"Saved {len(bundle['segments'])} station pairs for the API")

@@ -21,6 +21,7 @@ model = bundle["model"]
 FEATURES = bundle["features"]
 STATIONS = bundle["stations"]          # {station_id: station_name}
 NAME_TO_ID = {name.lower(): sid for sid, name in STATIONS.items()}
+SEGMENTS = bundle.get("segments", {})   # {(from_id, to_id): (typical stops ahead, typical minutes)}
 
 app = FastAPI(title="NEC Delay", description="Predict NJ Transit Northeast Corridor train delays.")
 
@@ -50,16 +51,24 @@ def predict(
     now_stop: str = Query(..., description="Station the train just left (name or id)"),
     target_stop: str = Query(..., description="Station you want the delay for (name or id)"),
     now_delay: float = Query(..., ge=0, le=180, description="Minutes late right now"),
-    stops_ahead: int = Query(..., ge=1, le=5, description="How many stops ahead the target is"),
-    minutes_ahead: float = Query(..., gt=0, le=180, description="Scheduled minutes between the two stops"),
+    stops_ahead: int | None = Query(None, ge=1, le=5, description="Optional: filled in from the schedule if left blank"),
+    minutes_ahead: float | None = Query(None, gt=0, le=180, description="Optional: filled in from the schedule if left blank"),
 ):
+    now_id, target_id = station_id(now_stop), station_id(target_stop)
+    if stops_ahead is None or minutes_ahead is None:
+        typical = SEGMENTS.get((now_id, target_id))
+        if typical is None:
+            raise HTTPException(404, "No regular NEC service goes from the first station to the second "
+                                     "within 5 stops. Check the direction and spelling.")
+        stops_ahead = stops_ahead or typical[0]
+        minutes_ahead = minutes_ahead or typical[1]
     now = datetime.now(NY)
     row = pd.DataFrame([{
         "now_delay": now_delay,
         "stops_ahead": stops_ahead,
         "minutes_ahead": minutes_ahead,
-        "now_stop": station_id(now_stop),
-        "target_stop": station_id(target_stop),
+        "now_stop": now_id,
+        "target_stop": target_id,
         "hour": now.hour,
         "weekday": now.weekday(),
         "month": now.month,
@@ -68,6 +77,8 @@ def predict(
     return {
         "from": STATIONS[row.at[0, "now_stop"]],
         "to": STATIONS[row.at[0, "target_stop"]],
+        "stops_ahead": stops_ahead,
+        "scheduled_minutes": round(minutes_ahead, 1),
         "delay_now_minutes": now_delay,
         "predicted_delay_minutes": round(predicted, 1),
         "carry_forward_guess_minutes": now_delay,
