@@ -78,3 +78,11 @@ for name, mae in results.items():
     print(f"  {name:38s} {mae:6.3f}")
 gain = 100 * (best_baseline - results["Gradient boosting"]) / best_baseline
 print(f"\nModel vs best baseline: {gain:.1f}% lower error")
+
+# 8. Where does the model help most?
+test = test.assign(pred=model.predict(test[FEATURES]))
+print("\nError by stops ahead (minutes):")
+for h, g in test.groupby("stops_ahead"):
+    cf = mean_absolute_error(g["target_delay"], g["now_delay"])
+    md = mean_absolute_error(g["target_delay"], g["pred"])
+    print(f"  {h} stops ahead: carry-forward {cf:.3f}   model {md:.3f}   ({100*(cf-md)/cf:.0f}% better)")
