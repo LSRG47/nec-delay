@@ -86,3 +86,15 @@ for h, g in test.groupby("stops_ahead"):
     cf = mean_absolute_error(g["target_delay"], g["now_delay"])
     md = mean_absolute_error(g["target_delay"], g["pred"])
     print(f"  {h} stops ahead: carry-forward {cf:.3f}   model {md:.3f}   ({100*(cf-md)/cf:.0f}% better)")
+
+# 9. Save the model for the API
+import os, joblib
+os.makedirs("models", exist_ok=True)
+stations = df.drop_duplicates("to_id").set_index("to_id")["to"]
+joblib.dump({
+    "model": model,
+    "features": FEATURES,
+    "stations": {int(k): v for k, v in stations.items()},
+    "test_mae": round(results["Gradient boosting"], 3),
+}, "models/delay_model.joblib")
+print("Saved models/delay_model.joblib")
