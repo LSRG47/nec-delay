@@ -12,7 +12,7 @@ import pandas as pd
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
 
-MODEL_PATH = "models/delay_model.joblib"
+MODEL_PATH = os.environ.get("MODEL_PATH", "models/delay_model.joblib")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://nec:nec@localhost:5432/necdelay")
 NY = ZoneInfo("America/New_York")
 
