@@ -18,8 +18,8 @@ def client(tmp_path_factory):
         "now_delay": rng.uniform(0, 20, 200),
         "stops_ahead": rng.integers(1, 6, 200),
         "minutes_ahead": rng.uniform(3, 30, 200),
-        "now_stop": rng.integers(1, 4, 200),
-        "target_stop": rng.integers(1, 4, 200),
+        "now_stop": rng.integers(1, 6, 200),
+        "target_stop": rng.integers(1, 6, 200),
         "hour": rng.integers(0, 24, 200),
         "weekday": rng.integers(0, 7, 200),
         "month": rng.integers(1, 13, 200),
@@ -30,9 +30,9 @@ def client(tmp_path_factory):
     joblib.dump({
         "model": model,
         "features": FEATURES,
-        "stations": {1: "Metuchen", 2: "Edison", 3: "New Brunswick"},
-        "test_mae": 1.5,
-        "segments": {(1, 3): (2, 9.0)},
+        "stations": {1: "Metuchen", 2: "Edison", 3: "New Brunswick", 4: "Hamilton", 5: "Trenton"},
+        "test_mae": 2.0,
+        "segments": {(1, 3): (2, 9.0), (1, 4): (5, 30.0)},
     }, path)
     os.environ["MODEL_PATH"] = str(path)
     from api.main import app
@@ -57,6 +57,7 @@ def test_predict_fills_in_schedule(client):
     assert body["stops_ahead"] == 2
     assert body["scheduled_minutes"] == 9.0
     assert body["predicted_delay_minutes"] >= 0
+    assert body["approximate"] is False
 
 
 def test_station_names_are_case_insensitive(client):
@@ -77,3 +78,31 @@ def test_wrong_direction_is_404(client):
 def test_negative_delay_rejected(client):
     r = client.get("/predict", params={"now_stop": "Metuchen", "target_stop": "New Brunswick", "now_delay": -5})
     assert r.status_code == 422
+
+
+def test_destinations_include_end_of_line_estimate(client):
+    r = client.get("/destinations", params={"from_stop": "Metuchen"})
+    assert r.status_code == 200
+    dests = r.json()
+    assert [d["name"] for d in dests] == ["New Brunswick", "Hamilton", "Trenton"]
+    assert dests[-1]["approximate"] is True
+    assert dests[-1]["stops_ahead"] == 6
+
+
+def test_end_of_line_prediction_goes_through_stop_before(client):
+    r = client.get("/predict", params={"now_stop": "Metuchen", "target_stop": "Trenton", "now_delay": 4})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["approximate"] is True
+    assert body["stops_ahead"] == 6
+
+
+def test_last_hop_to_terminal_carries_delay_forward(client):
+    r = client.get("/predict", params={"now_stop": "Hamilton", "target_stop": "Trenton", "now_delay": 7})
+    assert r.status_code == 200
+    assert r.json()["predicted_delay_minutes"] == 7
+
+
+def test_terminal_without_route_is_404(client):
+    r = client.get("/predict", params={"now_stop": "Edison", "target_stop": "Trenton", "now_delay": 4})
+    assert r.status_code == 404

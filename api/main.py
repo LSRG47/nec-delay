@@ -12,6 +12,7 @@ import pandas as pd
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
 MODEL_PATH = os.environ.get("MODEL_PATH", "models/delay_model.joblib")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://nec:nec@localhost:5432/necdelay")
@@ -20,9 +21,16 @@ NY = ZoneInfo("America/New_York")
 bundle = joblib.load(MODEL_PATH)
 model = bundle["model"]
 FEATURES = bundle["features"]
-STATIONS = bundle["stations"]          # {station_id: station_name}
+STATIONS = bundle["stations"]           # {station_id: station_name}
 NAME_TO_ID = {name.lower(): sid for sid, name in STATIONS.items()}
 SEGMENTS = bundle.get("segments", {})   # {(from_id, to_id): (typical stops ahead, typical minutes)}
+
+# The historical data has no real arrivals at end-of-line stations (trains never "depart" their last stop),
+# so trips ending there are predicted from the stop just before, plus that stop's typical last hop.
+TERMINAL_VIA_NAMES = {"trenton": "hamilton", "new york penn station": "secaucus upper lvl"}
+TERMINAL_VIA = {NAME_TO_ID[t]: NAME_TO_ID[v] for t, v in TERMINAL_VIA_NAMES.items()
+                if t in NAME_TO_ID and v in NAME_TO_ID}
+LAST_HOP_MINUTES = {"trenton": 6.0, "new york penn station": 10.0}   # scheduled, roughly
 
 app = FastAPI(title="NEC Delay", description="Predict NJ Transit Northeast Corridor train delays.")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["GET"], allow_headers=["*"])
@@ -38,32 +46,7 @@ def station_id(value: str) -> int:
     return sid
 
 
-@app.get("/health")
-def health():
-    return {"ok": True, "model_test_mae_minutes": bundle["test_mae"]}
-
-
-@app.get("/stations")
-def stations():
-    return [{"id": sid, "name": name} for sid, name in sorted(STATIONS.items(), key=lambda s: s[1])]
-
-
-@app.get("/predict")
-def predict(
-    now_stop: str = Query(..., description="Station the train just left (name or id)"),
-    target_stop: str = Query(..., description="Station you want the delay for (name or id)"),
-    now_delay: float = Query(..., ge=0, le=180, description="Minutes late right now"),
-    stops_ahead: int | None = Query(None, ge=1, le=5, description="Optional: filled in from the schedule if left blank"),
-    minutes_ahead: float | None = Query(None, gt=0, le=180, description="Optional: filled in from the schedule if left blank"),
-):
-    now_id, target_id = station_id(now_stop), station_id(target_stop)
-    if stops_ahead is None or minutes_ahead is None:
-        typical = SEGMENTS.get((now_id, target_id))
-        if typical is None:
-            raise HTTPException(404, "No regular NEC service goes from the first station to the second "
-                                     "within 5 stops. Check the direction and spelling.")
-        stops_ahead = stops_ahead or typical[0]
-        minutes_ahead = minutes_ahead or typical[1]
+def model_predict(now_id: int, target_id: int, now_delay: float, stops_ahead: int, minutes_ahead: float) -> float:
     now = datetime.now(NY)
     row = pd.DataFrame([{
         "now_delay": now_delay,
@@ -75,15 +58,87 @@ def predict(
         "weekday": now.weekday(),
         "month": now.month,
     }])[FEATURES]
-    predicted = max(0.0, float(model.predict(row)[0]))
+    return max(0.0, float(model.predict(row)[0]))
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    """Send visitors at the bare URL to the interactive docs."""
+    return RedirectResponse("/docs")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "model_test_mae_minutes": bundle["test_mae"]}
+
+
+@app.get("/stations")
+def stations():
+    return [{"id": sid, "name": name} for sid, name in sorted(STATIONS.items(), key=lambda s: s[1])]
+
+
+@app.get("/destinations")
+def destinations(from_stop: str = Query(..., description="Station the train just left (name or id)")):
+    """Stations we can predict for, starting from this one, nearest first."""
+    fid = station_id(from_stop)
+    found = [{"id": t, "name": STATIONS[t], "stops_ahead": v[0], "approximate": False}
+             for (f, t), v in SEGMENTS.items() if f == fid]
+    have = {d["id"] for d in found}
+    for term, via in TERMINAL_VIA.items():
+        if term in have or term == fid:
+            continue
+        if via == fid:
+            found.append({"id": term, "name": STATIONS[term], "stops_ahead": 1, "approximate": True})
+        elif (fid, via) in SEGMENTS:
+            found.append({"id": term, "name": STATIONS[term], "stops_ahead": SEGMENTS[(fid, via)][0] + 1,
+                          "approximate": True})
+    return sorted(found, key=lambda d: d["stops_ahead"])
+
+
+@app.get("/predict")
+def predict(
+    now_stop: str = Query(..., description="Station the train just left (name or id)"),
+    target_stop: str = Query(..., description="Station you want the delay for (name or id)"),
+    now_delay: float = Query(..., ge=0, le=180, description="Minutes late right now"),
+    stops_ahead: int | None = Query(None, ge=1, le=16, description="Optional: filled in from the schedule if left blank"),
+    minutes_ahead: float | None = Query(None, gt=0, le=180, description="Optional: filled in from the schedule if left blank"),
+):
+    now_id, target_id = station_id(now_stop), station_id(target_stop)
+    approximate = False
+
+    if (now_id, target_id) not in SEGMENTS and target_id in TERMINAL_VIA and stops_ahead is None:
+        # End-of-line trip: predict the delay at the stop before the terminal instead.
+        via = TERMINAL_VIA[target_id]
+        last_hop = LAST_HOP_MINUTES[STATIONS[target_id].lower()]
+        approximate = True
+        if via == now_id:
+            predicted, stops_ahead, minutes_ahead = now_delay, 1, last_hop
+        elif (now_id, via) in SEGMENTS:
+            via_stops, via_minutes = SEGMENTS[(now_id, via)]
+            predicted = model_predict(now_id, via, now_delay, via_stops, via_minutes)
+            stops_ahead, minutes_ahead = via_stops + 1, via_minutes + last_hop
+        else:
+            raise HTTPException(404, "No prediction available for this pair. "
+                                     "Pick a station further along in the direction of travel.")
+    else:
+        if stops_ahead is None or minutes_ahead is None:
+            typical = SEGMENTS.get((now_id, target_id))
+            if typical is None:
+                raise HTTPException(404, "No prediction available for this pair. "
+                                         "Pick a station further along in the direction of travel.")
+            stops_ahead = stops_ahead or typical[0]
+            minutes_ahead = minutes_ahead or typical[1]
+        predicted = model_predict(now_id, target_id, now_delay, stops_ahead, minutes_ahead)
+
     return {
-        "from": STATIONS[row.at[0, "now_stop"]],
-        "to": STATIONS[row.at[0, "target_stop"]],
+        "from": STATIONS[now_id],
+        "to": STATIONS[target_id],
         "stops_ahead": stops_ahead,
         "scheduled_minutes": round(minutes_ahead, 1),
         "delay_now_minutes": now_delay,
         "predicted_delay_minutes": round(predicted, 1),
         "carry_forward_guess_minutes": now_delay,
+        "approximate": approximate,
     }
 
 
