@@ -57,3 +57,14 @@ def test_early_train_has_negative_delay():
 def test_vehicle_status_is_readable():
     _, vehicles = parse(make_feed(), NOW)
     assert vehicles[0][6] == "STOPPED_AT"
+
+
+def test_unchanged_feed_is_skipped_until_it_changes():
+    from poller.poller import is_new_snapshot, remember_snapshot
+    feed = make_feed()
+    feed.header.timestamp = 1796033000
+    assert is_new_snapshot("test-feed", feed)
+    remember_snapshot("test-feed", feed)
+    assert not is_new_snapshot("test-feed", feed)
+    feed.header.timestamp += 30
+    assert is_new_snapshot("test-feed", feed)

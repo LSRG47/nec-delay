@@ -23,6 +23,19 @@ log = logging.getLogger("poller")
 
 STATUS_NAMES = gtfs_realtime_pb2.VehiclePosition.VehicleStopStatus
 
+# The feed often hasn't changed between 30-second polls. Remember each feed's last saved
+# header timestamp and skip identical snapshots, so the tables don't fill with duplicates.
+_last_saved: dict[str, int] = {}
+
+
+def is_new_snapshot(name: str, feed) -> bool:
+    ts = feed.header.timestamp
+    return not (ts and _last_saved.get(name) == ts)
+
+
+def remember_snapshot(name: str, feed) -> None:
+    _last_saved[name] = feed.header.timestamp
+
 
 def fetch(url: str, attempts: int = 3) -> bytes:
     """Download the feed, retrying with a growing wait (1s, 2s) if a request fails."""
@@ -111,8 +124,12 @@ def poll_once(conn):
             fetched_at = datetime.now(timezone.utc)
             feed = gtfs_realtime_pb2.FeedMessage()
             feed.ParseFromString(raw)
+            if not is_new_snapshot(name, feed):
+                log.info("%s: unchanged since last poll, skipped", name)
+                continue
             trip_rows, vehicle_rows = parse(feed, fetched_at)
             save(conn, name, fetched_at, raw, trip_rows, vehicle_rows)
+            remember_snapshot(name, feed)   # only after a successful save
             ms = (time.monotonic() - started) * 1000
             log.info("%s: %d stop updates, %d vehicles, %d bytes in %.0f ms",
                      name, len(trip_rows), len(vehicle_rows), len(raw), ms)
