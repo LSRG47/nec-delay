@@ -5,6 +5,7 @@ import "./App.css";
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
 type Station = { id: number; name: string };
+type Dest = { id: number; name: string; stops_ahead: number; approximate: boolean };
 type Prediction = {
   from: string;
   to: string;
@@ -13,6 +14,7 @@ type Prediction = {
   delay_now_minutes: number;
   predicted_delay_minutes: number;
   carry_forward_guess_minutes: number;
+  approximate: boolean;
 };
 type Live = { latest_snapshot?: string; trains?: number; message?: string };
 
@@ -25,6 +27,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [live, setLive] = useState<Live | null>(null);
+  const [dests, setDests] = useState<Dest[]>([]);
 
   useEffect(() => {
     fetch(`${API}/stations`)
@@ -41,6 +44,17 @@ export default function App() {
     const timer = setInterval(loadLive, 30_000);
     return () => clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    setTo("");
+    setDests([]);
+    setResult(null);
+    if (!from) return;
+    fetch(`${API}/destinations?from_stop=${encodeURIComponent(from)}`)
+      .then((r) => r.json())
+      .then(setDests)
+      .catch(() => setDests([]));
+  }, [from]);
 
   async function predict(e: FormEvent) {
     e.preventDefault();
@@ -79,10 +93,14 @@ export default function App() {
         </label>
         <label>
           Your station
-          <select value={to} onChange={(e) => setTo(e.target.value)} required>
-            <option value="">Choose a station</option>
-            {stations.map((s) => (
-              <option key={s.id} value={s.name}>{s.name}</option>
+          <select value={to} onChange={(e) => setTo(e.target.value)} required disabled={!from}>
+            <option value="">
+              {!from ? "Pick the first station" : dests.length === 0 ? "No predictions from this station" : "Choose a station"}
+            </option>
+            {dests.map((d) => (
+              <option key={d.id} value={d.name}>
+                {d.name} ({d.stops_ahead} {d.stops_ahead === 1 ? "stop" : "stops"}{d.approximate ? ", estimate" : ""})
+              </option>
             ))}
           </select>
         </label>
@@ -98,11 +116,17 @@ export default function App() {
 
       {result && (
         <section className="card result">
-          <p className="big">{result.predicted_delay_minutes} min late</p>
+          <p className="big">{result.approximate ? "≈ " : ""}{result.predicted_delay_minutes} min late</p>
           <p>
             at {result.to}, {result.stops_ahead} {result.stops_ahead === 1 ? "stop" : "stops"} and about{" "}
             {Math.round(result.scheduled_minutes)} scheduled minutes after {result.from}.
           </p>
+          {result.approximate && (
+            <p className="muted">
+              End-of-line estimate: the data has no recorded arrivals at {result.to}, so this is the predicted
+              delay at the stop before it.
+            </p>
+          )}
           <p className="muted">Simple guess (stays as late as now): {result.carry_forward_guess_minutes} min</p>
         </section>
       )}
@@ -111,7 +135,7 @@ export default function App() {
         {live?.trains && live.latest_snapshot
           ? `Live feed: tracking ${live.trains} trains, updated ${new Date(live.latest_snapshot).toLocaleTimeString()}. `
           : ""}
-        Model trained on 2018–2020 NJ Transit data (average error 1.56 min).
+        Model trained on 2018–2020 NJ Transit data (average error 2.01 min).
       </footer>
     </main>
   );
