@@ -2,6 +2,8 @@
 
 Predicts train delays for NJ Transit's Northeast Corridor using live data, and tracks how the predictions compare to official arrival times.
 
+![Website screenshot](docs/screenshot.png)
+
 ![CI](https://github.com/LSRG47/nec-delay/actions/workflows/ci.yml/badge.svg)
 
 **Status:** In progress. Live pipeline and prediction API working; cloud deployment next.
@@ -34,7 +36,7 @@ Historical trips --> training script --> saved model --> FastAPI (/predict, /sta
 ## Problems I hit
 - Origin stops report `arrival = 0`, which means "not provided," not 1970. The poller treats 0 as missing.
 - The live feed still includes trips whose stop times are hours in the past, so they need filtering before computing delays.
-- The feed often doesn't change between 30-second polls, which creates duplicate rows. Deduplication is planned.
+- The feed often doesn't change between 30-second polls, which creates duplicate rows. The poller now skips snapshots whose feed timestamp hasn't changed.
 - The historical dataset has a non-month `invalid_trains` file and `estimated` rows that aren't real arrivals; both are excluded.
 - The first API version trusted user-entered "stops ahead," so impossible inputs were accepted. It now looks those up from the schedule.
 - The historical data comes from departure boards. At end-of-line stations (Trenton, New York Penn), trains ending their trip never "depart," so only estimated arrival times exist there. Trips ending at a terminal are predicted from the stop just before it and labeled as estimates.
