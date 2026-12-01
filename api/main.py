@@ -33,7 +33,7 @@ TERMINAL_VIA = {NAME_TO_ID[t]: NAME_TO_ID[v] for t, v in TERMINAL_VIA_NAMES.item
 LAST_HOP_MINUTES = {"trenton": 6.0, "new york penn station": 10.0}   # scheduled, roughly
 
 app = FastAPI(title="NEC Delay", description="Predict NJ Transit Northeast Corridor train delays.")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["GET"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(","), allow_methods=["GET"], allow_headers=["*"])
 
 
 def station_id(value: str) -> int:
