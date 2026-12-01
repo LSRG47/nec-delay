@@ -10,7 +10,8 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 
-MAX_AHEAD = 5
+MAX_AHEAD = 16              # longest NEC trip is 17 stops
+MAX_PAIRS_PER_HORIZON = 400_000   # cap rows per horizon so training fits in memory
 TEST_START = "2019-10-01"   # train on everything before, test on Oct 2019 - Feb 2020
 TEST_END = "2020-03-01"     # stop before COVID changed ridership and schedules
 
@@ -40,13 +41,16 @@ for h in range(1, MAX_AHEAD + 1):
         "target_delay": ahead["delay_minutes"].values,
         "stops_ahead": h,
     })
-    pairs.append(p.dropna())
+    p = p.dropna()
+    if len(p) > MAX_PAIRS_PER_HORIZON:
+        p = p.sample(MAX_PAIRS_PER_HORIZON, random_state=0)
+    pairs.append(p)
 data = pd.concat(pairs, ignore_index=True)
 
 # 4. Features
 data["minutes_ahead"] = (data["target_time"] - data["now_time"]).dt.total_seconds() / 60
 data["hour"] = data["now_time"].dt.hour
-data["weekday"] = data["now_time"].dt.dayofweek
+data["weekday"] = data["now_time"].dt.day_of_week
 data["month"] = data["now_time"].dt.month
 FEATURES = ["now_delay", "stops_ahead", "minutes_ahead", "now_stop", "target_stop", "hour", "weekday", "month"]
 CATEGORICAL = [FEATURES.index(c) for c in ["now_stop", "target_stop"]]
@@ -98,19 +102,6 @@ joblib.dump({
     "test_mae": round(results["Gradient boosting"], 3),
 }, "models/delay_model.joblib")
 print("Saved models/delay_model.joblib")
-
-# 10. Typical trip between each pair of stations, so the API can fill in stops/minutes itself
-seg = (data.groupby(["now_stop", "target_stop"])
-           .agg(stops_ahead=("stops_ahead", lambda s: int(s.mode().iloc[0])),
-                minutes_ahead=("minutes_ahead", "median"),
-                trips=("stops_ahead", "size"))
-           .reset_index())
-seg = seg[seg["trips"] >= 20]   # ignore rare pairs (e.g. one-off reroutes)
-bundle = joblib.load("models/delay_model.joblib")
-bundle["segments"] = {(int(r.now_stop), int(r.target_stop)): (int(r.stops_ahead), float(r.minutes_ahead))
-                      for r in seg.itertuples()}
-joblib.dump(bundle, "models/delay_model.joblib")
-print(f"Saved {len(bundle['segments'])} station pairs for the API")
 
 # 10. Typical trip between each pair of stations, so the API can fill in stops/minutes itself
 seg = (data.groupby(["now_stop", "target_stop"])
