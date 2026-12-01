@@ -11,6 +11,7 @@ import joblib
 import pandas as pd
 import psycopg
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 
 MODEL_PATH = os.environ.get("MODEL_PATH", "models/delay_model.joblib")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://nec:nec@localhost:5432/necdelay")
@@ -24,6 +25,7 @@ NAME_TO_ID = {name.lower(): sid for sid, name in STATIONS.items()}
 SEGMENTS = bundle.get("segments", {})   # {(from_id, to_id): (typical stops ahead, typical minutes)}
 
 app = FastAPI(title="NEC Delay", description="Predict NJ Transit Northeast Corridor train delays.")
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["GET"], allow_headers=["*"])
 
 
 def station_id(value: str) -> int:
