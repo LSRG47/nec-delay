@@ -21,6 +21,10 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://nec:nec@db:5432/necdelay
+      # Read from .env (gitignored). The poller refreshes the token itself when it expires.
+      NJT_TOKEN: ${NJT_TOKEN:-}
+      NJT_USERNAME: ${NJT_USERNAME:-}
+      NJT_PASSWORD: ${NJT_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy

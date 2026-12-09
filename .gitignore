@@ -5,3 +5,4 @@ data/raw/
 data/historical/
 .DS_Store
 models/
+data/static/
