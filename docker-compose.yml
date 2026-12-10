@@ -43,5 +43,23 @@ services:
       db:
         condition: service_healthy
 
+  # HTTPS in front of the API, only on the server: docker compose --profile prod up -d
+  # Caddy gets a free Let's Encrypt certificate for DOMAIN (set in .env) automatically.
+  caddy:
+    image: caddy:2
+    profiles: ["prod"]
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - api
+
 volumes:
   pgdata:
+  caddy_data:
