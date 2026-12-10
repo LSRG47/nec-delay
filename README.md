@@ -2,11 +2,13 @@
 
 Predicts train delays for NJ Transit's Northeast Corridor using live data, and tracks how the predictions compare to official arrival times.
 
+**Live:** [nec-delay.vercel.app](https://nec-delay.vercel.app) · API docs: [nec-delay-lalith.denmarkeast.cloudapp.azure.com/docs](https://nec-delay-lalith.denmarkeast.cloudapp.azure.com/docs)
+
 ![Website screenshot](docs/screenshot.png)
 
 ![CI](https://github.com/LSRG47/nec-delay/actions/workflows/ci.yml/badge.svg)
 
-**Status:** In progress. Live pipeline and prediction API working; cloud deployment next.
+**Status:** Deployed. Collecting live NJ Transit NEC data around the clock; comparing the model with NJ Transit's own predictions next.
 
 ## Results
 Task: a train just left a station with a known delay. How late will it be 1 to 16 stops later?
@@ -23,14 +25,17 @@ The improvement holds at every distance: 20–25% better than carry-forward from
 
 ## Architecture
 ```
-GTFS-realtime feed --> poller (every 30s) --> TimescaleDB (raw snapshots, trip updates, vehicle positions)
+NJ Transit GTFS-realtime --> poller (every 30s, NEC only) --> TimescaleDB (raw snapshots, trip updates)
 Historical trips --> training script --> saved model --> FastAPI (/predict, /stations, /live/summary)
+                                                          ^
+Browser --> React site (Vercel) --> HTTPS (Caddy) --------'      all services in Docker Compose on an Azure VM
 ```
-- **Poller:** Python, retries with backoff, saves raw feed bytes so data can be reprocessed if parsing changes
+- **Poller:** Python; NJ Transit API token cached and refreshed only when rejected (token requests are rate-limited, so refreshes back off from 10 minutes up to 6 hours); keeps only Northeast Corridor trains; retries with backoff; saves raw feed bytes so data can be reprocessed if parsing changes
 - **Database:** PostgreSQL + TimescaleDB hypertables, in Docker
 - **Model:** scikit-learn HistGradientBoosting on current delay, stations, stops/minutes ahead, hour, weekday, month
 - **API:** FastAPI; looks up typical stops and travel time between two stations, so users only enter stations and current delay
 - **Frontend:** React + TypeScript (Vite); pick two stations and the current delay to get a prediction
+- **Deployment:** Docker Compose on a 1 vCPU / 1 GB Azure VM (2 GB swap), Caddy for automatic HTTPS, frontend on Vercel
 - **Tests:** pytest (fake model + hand-built feed, no network or database needed), run on every push with GitHub Actions
 
 ## Problems I hit
@@ -38,6 +43,8 @@ Historical trips --> training script --> saved model --> FastAPI (/predict, /sta
 - The live feed still includes trips whose stop times are hours in the past, so they need filtering before computing delays.
 - The feed often doesn't change between 30-second polls, which creates duplicate rows. The poller now skips snapshots whose feed timestamp hasn't changed.
 - The historical dataset has a non-month `invalid_trains` file and `estimated` rows that aren't real arrivals; both are excluded.
+- NJ Transit limits how many API tokens an account can request per day, so a poller that requests a token on every failure could lock itself out. Tokens are reused until rejected, with growing waits between refreshes.
+- NJ Transit's docs list `raildata.njt.gov`, which didn't resolve; the working host is `raildata.njtransit.com`.
 - The first API version trusted user-entered "stops ahead," so impossible inputs were accepted. It now looks those up from the schedule.
 - The historical data comes from departure boards. At end-of-line stations (Trenton, New York Penn), trains ending their trip never "depart," so only estimated arrival times exist there. Trips ending at a terminal are predicted from the stop just before it and labeled as estimates.
 
@@ -52,4 +59,4 @@ cd frontend && npm install && npm run dev   # website at http://localhost:5173
 
 ## Data
 - Historical: [NJ Transit + Amtrak (NEC) Rail Performance](https://www.kaggle.com/datasets/pranavbadami/nj-transit-amtrak-nec-performance) (Kaggle)
-- Live: GTFS-realtime commuter rail feeds (MTA LIRR now; NJ Transit once developer access is approved)
+- Live: [NJ Transit developer API](https://developer.njtransit.com) GTFS-realtime trip updates (Northeast Corridor = route 10). Live stop IDs match the historical station IDs, so live trains feed straight into the model.
