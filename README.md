@@ -2,13 +2,16 @@
 
 Predicts train delays for NJ Transit's Northeast Corridor using live data, and tracks how the predictions compare to official arrival times.
 
+- **Live board:** every NEC train running right now, with NJ Transit's predicted delay and my model's side by side for each stop ahead (refreshes every 30 seconds)
+- **Trip predictor:** pick the station a train just left, your station, and how late it is now
+
 **Live:** [nec-delay.vercel.app](https://nec-delay.vercel.app) · API docs: [nec-delay-lalith.denmarkeast.cloudapp.azure.com/docs](https://nec-delay-lalith.denmarkeast.cloudapp.azure.com/docs)
 
 ![Website screenshot](docs/screenshot.png)
 
 ![CI](https://github.com/LSRG47/nec-delay/actions/workflows/ci.yml/badge.svg)
 
-**Status:** Deployed. Collecting live NJ Transit NEC data around the clock; comparing the model with NJ Transit's own predictions next.
+**Status:** Deployed and collecting live NJ Transit NEC data around the clock (since Dec 2026). Next: a scoreboard measuring the model against NJ Transit's own predictions, using actual arrival times.
 
 ## Results
 Task: a train just left a station with a known delay. How late will it be 1 to 16 stops later?
@@ -26,7 +29,7 @@ The improvement holds at every distance: 20–25% better than carry-forward from
 ## Architecture
 ```
 NJ Transit GTFS-realtime --> poller (every 30s, NEC only) --> TimescaleDB (raw snapshots, trip updates)
-Historical trips --> training script --> saved model --> FastAPI (/predict, /stations, /live/summary)
+Historical trips --> training script --> saved model --> FastAPI (/live/trains, /predict, /stations)
                                                           ^
 Browser --> React site (Vercel) --> HTTPS (Caddy) --------'      all services in Docker Compose on an Azure VM
 ```
@@ -34,9 +37,10 @@ Browser --> React site (Vercel) --> HTTPS (Caddy) --------'      all services in
 - **Database:** PostgreSQL + TimescaleDB hypertables, in Docker
 - **Model:** scikit-learn HistGradientBoosting on current delay, stations, stops/minutes ahead, hour, weekday, month
 - **API:** FastAPI; looks up typical stops and travel time between two stations, so users only enter stations and current delay
-- **Frontend:** React + TypeScript (Vite); pick two stations and the current delay to get a prediction
+- **Live board:** for each train in the latest snapshot, finds the last stop it left and its current delay, then predicts every stop ahead in one batch; end-of-line stops use the stop before (no terminal arrivals in the training data)
+- **Frontend:** React + TypeScript (Vite) on Vercel; live board plus a trip predictor
 - **Deployment:** Docker Compose on a 1 vCPU / 1 GB Azure VM (2 GB swap), Caddy for automatic HTTPS, frontend on Vercel
-- **Tests:** pytest (fake model + hand-built feed, no network or database needed), run on every push with GitHub Actions
+- **Tests:** 32 pytest tests (fake model, hand-built feeds and trips; no network or database needed), run on every push with GitHub Actions
 
 ## Problems I hit
 - Origin stops report `arrival = 0`, which means "not provided," not 1970. The poller treats 0 as missing.
