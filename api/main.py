@@ -14,6 +14,8 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
+from api.live_board import build_board
+
 MODEL_PATH = os.environ.get("MODEL_PATH", "models/delay_model.joblib")
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgresql://nec:nec@localhost:5432/necdelay")
 NY = ZoneInfo("America/New_York")
@@ -46,9 +48,10 @@ def station_id(value: str) -> int:
     return sid
 
 
-def model_predict(now_id: int, target_id: int, now_delay: float, stops_ahead: int, minutes_ahead: float) -> float:
+def model_predict_many(requests) -> list[float]:
+    """requests: (now_stop, target_stop, now_delay, stops_ahead, minutes_ahead) tuples, predicted in one batch."""
     now = datetime.now(NY)
-    row = pd.DataFrame([{
+    rows = pd.DataFrame([{
         "now_delay": now_delay,
         "stops_ahead": stops_ahead,
         "minutes_ahead": minutes_ahead,
@@ -57,8 +60,12 @@ def model_predict(now_id: int, target_id: int, now_delay: float, stops_ahead: in
         "hour": now.hour,
         "weekday": now.weekday(),
         "month": now.month,
-    }])[FEATURES]
-    return max(0.0, float(model.predict(row)[0]))
+    } for now_id, target_id, now_delay, stops_ahead, minutes_ahead in requests])[FEATURES]
+    return [max(0.0, float(p)) for p in model.predict(rows)]
+
+
+def model_predict(now_id: int, target_id: int, now_delay: float, stops_ahead: int, minutes_ahead: float) -> float:
+    return model_predict_many([(now_id, target_id, now_delay, stops_ahead, minutes_ahead)])[0]
 
 
 @app.get("/", include_in_schema=False)
@@ -155,3 +162,30 @@ def live_summary():
     if row is None:
         return {"message": "No live data yet. Is the poller running?"}
     return {"latest_snapshot": row[0].isoformat(), "stop_updates": row[1], "trains": row[2]}
+
+
+NEC_ROUTE = "10"   # NJ Transit routes.txt
+
+
+@app.get("/live/trains")
+def live_trains():
+    """Every NEC train in the latest snapshot: NJ Transit's delay and the model's for each stop ahead."""
+    with psycopg.connect(DATABASE_URL) as conn:
+        rows = conn.execute(
+            """SELECT fetched_at, trip_id, stop_id, stop_sequence, predicted_arrival, predicted_departure, delay_seconds
+               FROM trip_updates
+               WHERE route_id = %s
+                 AND fetched_at = (SELECT MAX(fetched_at) FROM trip_updates
+                                   WHERE route_id = %s AND fetched_at > NOW() - INTERVAL '5 minutes')""",
+            (NEC_ROUTE, NEC_ROUTE),
+        ).fetchall()
+    if not rows:
+        return {"snapshot": None, "trains": []}
+    trips: dict[str, list] = {}
+    for _, trip_id, *stop in rows:
+        trips.setdefault(trip_id, []).append(tuple(stop))
+    snapshot = rows[0][0]
+    return {
+        "snapshot": snapshot.isoformat(),
+        "trains": build_board(trips, snapshot, STATIONS, TERMINAL_VIA, model_predict_many),
+    }

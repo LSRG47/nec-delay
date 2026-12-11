@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
+import LiveBoard from "./LiveBoard";
 
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 
@@ -81,6 +82,9 @@ export default function App() {
         <p className="muted">How late will your NJ Transit Northeast Corridor train be a few stops from now?</p>
       </header>
 
+      <LiveBoard api={API} />
+
+      <h2>Predict a trip</h2>
       <form className="card" onSubmit={predict}>
         <label>
           Train just left
